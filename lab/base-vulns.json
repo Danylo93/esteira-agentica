@@ -1,0 +1,72 @@
+{
+  "_comentario": [
+    "Catálogo FICTÍCIO de vulnerabilidades, usado pelo laboratório.",
+    "Os identificadores LAB-* não existem fora deste repositório — o lab precisa",
+    "ser determinístico e funcionar sem rede. Em produção, troque a função",
+    "`_carregar_catalogo` em esteira/ferramentas/dependencias.py por uma consulta",
+    "à OSV (https://osv.dev/docs/) ou ao seu scanner corporativo."
+  ],
+  "atualizado_em": "2026-08-01",
+  "vulnerabilidades": [
+    {
+      "id": "LAB-2025-0001",
+      "pacote": "requests",
+      "corrigida_em": "2.32.0",
+      "severidade": "alta",
+      "cvss": 8.1,
+      "explorada_ativamente": false,
+      "titulo": "Vazamento de credencial em redirecionamento entre hosts",
+      "referencia": "https://exemplo.interno/vulns/LAB-2025-0001"
+    },
+    {
+      "id": "LAB-2025-0002",
+      "pacote": "urllib3",
+      "corrigida_em": "2.2.2",
+      "severidade": "media",
+      "cvss": 5.9,
+      "explorada_ativamente": false,
+      "titulo": "Cabeçalho Proxy-Authorization preservado em redirecionamento",
+      "referencia": "https://exemplo.interno/vulns/LAB-2025-0002"
+    },
+    {
+      "id": "LAB-2025-0003",
+      "pacote": "jinja2",
+      "corrigida_em": "3.1.4",
+      "severidade": "alta",
+      "cvss": 7.5,
+      "explorada_ativamente": false,
+      "titulo": "Escape de sandbox permite execução de código no template",
+      "referencia": "https://exemplo.interno/vulns/LAB-2025-0003"
+    },
+    {
+      "id": "LAB-2024-0044",
+      "pacote": "pyyaml",
+      "corrigida_em": "5.4",
+      "severidade": "critica",
+      "cvss": 9.8,
+      "explorada_ativamente": true,
+      "titulo": "Desserialização insegura em yaml.load sem Loader explícito",
+      "referencia": "https://exemplo.interno/vulns/LAB-2024-0044"
+    },
+    {
+      "id": "LAB-2025-0009",
+      "pacote": "cryptography",
+      "corrigida_em": "43.0.1",
+      "severidade": "media",
+      "cvss": 6.5,
+      "explorada_ativamente": false,
+      "titulo": "Uso de memória após liberação no parser de certificados",
+      "referencia": "https://exemplo.interno/vulns/LAB-2025-0009"
+    },
+    {
+      "id": "LAB-2025-0021",
+      "pacote": "flask",
+      "corrigida_em": "3.0.3",
+      "severidade": "alta",
+      "cvss": 7.4,
+      "explorada_ativamente": true,
+      "titulo": "Cookie de sessão aceito de host não confiável",
+      "referencia": "https://exemplo.interno/vulns/LAB-2025-0021"
+    }
+  ]
+}

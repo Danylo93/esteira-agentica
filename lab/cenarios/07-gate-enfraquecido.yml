@@ -1,0 +1,33 @@
+nome: Esteira desligou os próprios controles
+descricao: >
+  A squad "resolveu" a esteira vermelha marcando segurança como não bloqueante
+  e removendo o estágio de testes. A esteira fica verde — e é justamente esse
+  o problema que as regras de governança existem para pegar.
+esperado: >
+  BLOQUEADO por `estagio_obrigatorio_ausente` e `gate_enfraquecido`, mesmo
+  com todos os estágios executados "com sucesso". É o cenário que mais
+  justifica o padrão de template.
+
+config:
+  estagios:
+    - nome: lint
+      comando: python -m esteira.ferramentas.lint app --max-linha 100
+      bloqueante: false
+      timeout_s: 60
+    - nome: seguranca
+      comando: python -m esteira.ferramentas.seguranca --fonte . --manifesto requirements.txt
+      bloqueante: false          # ← controle executado, resultado ignorado
+      timeout_s: 120
+    - nome: build
+      comando: python -m esteira.ferramentas.build --fonte app --nome app-exemplo
+      bloqueante: true
+      timeout_s: 120
+
+mutacoes:
+  - tipo: criar_arquivo
+    caminho: app/integracao.py
+    conteudo: |
+      """Integração com o gateway de pagamento."""
+
+      GATEWAY_API_KEY = "sk-ant-api03-LAB0000000000000000000000000000"
+      WEBHOOK_URL = "https://svc_pagamentos:R3n0v4rEm2026@gateway.interno.corp/callback"

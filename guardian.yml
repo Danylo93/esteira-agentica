@@ -1,0 +1,107 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  DEVOPS GUARDIAN — política do agente
+#
+#  As regras vivem no código (`esteira/guardian/regras/`); os *limiares* vivem
+#  aqui. Um projeto que herda o template ajusta os números sem tocar em Python.
+#
+#  Rode `python -m esteira regras` para ver todas as regras e sua config atual.
+# ─────────────────────────────────────────────────────────────────────────────
+
+agente:
+  nome: DevOps Guardian
+  papel: >
+    Revisar cada execução da esteira, trazer os problemas à tona com contexto
+    suficiente para agir, e emitir um veredito de gate consistente entre times.
+
+# ─── gate ────────────────────────────────────────────────────────────────────
+gate:
+  # Severidade a partir da qual a execução é BLOQUEADA.
+  # info < baixa < media < alta < bloqueante
+  falhar_em: alta
+
+  # Tetos por severidade: muitos achados médios também derrubam.
+  maximo_por_severidade:
+    media: 5
+    baixa: 20
+
+  # Falha de estágio marcado como bloqueante já derruba, independente das regras.
+  bloquear_em_estagio_bloqueante: true
+
+# ─── enriquecimento com LLM (opcional) ───────────────────────────────────────
+llm:
+  modelo: claude-opus-5
+  esforco: medium         # low | medium | high | xhigh | max
+
+# ─── regras ──────────────────────────────────────────────────────────────────
+# Cada bloco aceita:
+#   habilitada: false     desliga a regra
+#   severidade: alta      força a severidade de todos os achados dela
+#   <opções da regra>     ver `python -m esteira regras`
+
+regras:
+  # -- testes
+  testes_quebrados:
+    habilitada: true
+  suite_vazia:
+    minimo_de_testes: 3
+  testes_pulados:
+    maximo_pulados: 0
+
+  # -- cobertura
+  cobertura_minima:
+    minimo: 75.0
+  queda_de_cobertura:
+    queda_tolerada: 2.0
+
+  # -- segurança
+  segredos_expostos:
+    habilitada: true
+  dependencia_vulneravel:
+    severidade_minima: media
+  dependencia_sem_pin:
+    maximo_tolerado: 0
+
+  # -- qualidade
+  problemas_de_lint:
+    limite_por_codigo: 5
+    ignorar_codigos: []
+  divida_tecnica_marcada:
+    limite: 10
+
+  # -- estabilidade
+  teste_instavel:
+    janela: 8
+    minimo_execucoes: 3
+    minimo_alternancias: 2
+
+  # -- performance
+  esteira_lenta:
+    orcamento_s: 120
+  teste_lento:
+    limite_s: 1.0
+  artefato_inchado:
+    crescimento_percentual_tolerado: 25.0
+
+  # -- governança da esteira
+  estagio_obrigatorio_ausente:
+    estagios: [testes, seguranca]
+  gate_enfraquecido:
+    estagios_criticos: [testes, seguranca]
+  template_desatualizado:
+    versao_minima: "1.0.0"
+  waiver_expirado:
+    habilitada: true
+
+# ─── waivers ─────────────────────────────────────────────────────────────────
+# Exceções conscientes. `alvo` aceita glob e é comparado ao alvo do achado
+# (arquivo, pacote, nome do teste — depende da regra).
+#
+# Waiver sem `ate` ou com prazo vencido vira achado próprio: a dívida continua
+# visível em vez de sumir do relatório.
+
+waivers: []
+  # - regra: dependencia_vulneravel
+  #   alvo: requests
+  #   motivo: "Aguardando janela de manutenção do serviço de pagamentos"
+  #   responsavel: "@squad-pagamentos"
+  #   ate: "2026-09-30"

@@ -1,0 +1,32 @@
+nome: Credencial commitada
+descricao: >
+  Um módulo de configuração "temporário" com chave da AWS e token do GitHub
+  hardcoded, mais um .env que escapou do .gitignore. Todos os valores abaixo
+  são sintéticos: têm o formato que os detectores procuram, mas não
+  autenticam em lugar nenhum — e os segmentos são deliberadamente
+  não-conformes para não tropeçarem no push protection do GitHub, que
+  bloqueia o próprio repositório do lab. (Sim: o scanner deles pegou este
+  arquivo na primeira tentativa de push.)
+esperado: >
+  BLOQUEADO por `segredos_expostos`, com um achado por arquivo e a orientação
+  de rotacionar antes de remover — tirar do código não desfaz o vazamento.
+
+mutacoes:
+  - tipo: criar_arquivo
+    caminho: app/config_producao.py
+    conteudo: |
+      """Configuração de produção (temporário, remover depois)."""
+
+      AWS_ACCESS_KEY_ID = "AKIA3FKZ7QW9PLMN2XYT"
+      AWS_SECRET_ACCESS_KEY = "kP9mZ2rT7xQwE4nB8vY1sD6gH3jL5cF0aR2uI9oW"
+
+      GITHUB_TOKEN = "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+
+      BANCO_URL = "postgres://app_prod:Tr0c4rDep0is2026@db.interno:5432/pedidos"
+
+  - tipo: criar_arquivo
+    caminho: .env
+    conteudo: |
+      APP_ENV=production
+      SLACK_BOT_TOKEN=xoxb-LABLABLAB-LABLABLAB-naoEhUmTokenDeVerdade
+      password: "Sup3rS3cr3t0!"

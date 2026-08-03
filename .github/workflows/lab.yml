@@ -1,0 +1,48 @@
+# Valida o próprio template: roda a suíte do framework e a matriz de cenários.
+# É a esteira que testa a esteira — se um cenário deixar de produzir o achado
+# que deveria, isso aparece aqui antes de chegar nas squads.
+
+name: Laboratório
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  testes:
+    name: Testes do framework
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --disable-pip-version-check -q "PyYAML>=6"
+      - run: python -m unittest discover -s tests -v
+
+  cenarios:
+    name: Matriz de cenários
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --disable-pip-version-check -q "PyYAML>=6"
+
+      - name: Rodar todos os cenários
+        env:
+          FORCE_COLOR: "1"
+        run: python -m esteira lab todos
+
+      - name: Conferir que cada cenário produziu o veredito esperado
+        run: python -m unittest tests.test_cenarios -v
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relatorios-do-lab
+          path: .esteira/relatorios/
+          retention-days: 14

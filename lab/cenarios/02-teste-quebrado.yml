@@ -1,0 +1,15 @@
+nome: Regressão em regra de negócio
+descricao: >
+  Alguém "otimizou" o cálculo de desconto e passou a acumular faixa + cupom,
+  contrariando a regra combinada com o comercial. Dois testes pegam isso.
+esperado: >
+  BLOQUEADO por `testes_quebrados` — e o Guardian distingue regressão nova de
+  falha preexistente olhando o histórico.
+
+mutacoes:
+  - tipo: substituir
+    caminho: app/precos.py
+    de: |
+          percentual = max(percentual_faixa, percentual_cupom)
+    para: |
+          percentual = percentual_faixa + percentual_cupom

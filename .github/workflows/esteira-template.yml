@@ -1,0 +1,147 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  TEMPLATE DE ESTEIRA — workflow reutilizável (`workflow_call`)
+#
+#  Este é o artefato que as outras esteiras da empresa consomem. Um repositório
+#  de squad tem um workflow de ~8 linhas apontando para cá; toda a lógica —
+#  estágios, evidências, DevOps Guardian e gate — vive aqui.
+#
+#  Ver `.github/workflows/exemplo-consumo.yml` para o lado do consumidor.
+# ─────────────────────────────────────────────────────────────────────────────
+
+name: Esteira padrão (template)
+
+on:
+  workflow_call:
+    inputs:
+      versao-template:
+        description: "Ref (tag/branch) do repositório do template a ser usado"
+        type: string
+        default: main
+      esteira-config:
+        description: "Caminho do esteira.yml no repositório consumidor"
+        type: string
+        default: esteira.yml
+      guardian-config:
+        description: "Caminho do guardian.yml no repositório consumidor"
+        type: string
+        default: guardian.yml
+      python-version:
+        type: string
+        default: "3.11"
+      diretorio:
+        description: "Diretório de trabalho onde os estágios rodam"
+        type: string
+        default: "."
+      bloquear:
+        description: "Falha o job quando o Guardian bloqueia"
+        type: boolean
+        default: true
+      com-llm:
+        description: "Pede ao Claude a síntese executiva do relatório"
+        type: boolean
+        default: false
+      comentar-no-pr:
+        type: boolean
+        default: true
+    secrets:
+      anthropic-api-key:
+        required: false
+    outputs:
+      veredito:
+        description: "aprovado | aprovado_com_ressalvas | bloqueado"
+        value: ${{ jobs.esteira.outputs.veredito }}
+      achados:
+        description: "Quantidade de achados ativos"
+        value: ${{ jobs.esteira.outputs.achados }}
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  esteira:
+    name: Estágios + DevOps Guardian
+    runs-on: ubuntu-latest
+    outputs:
+      veredito: ${{ steps.guardian.outputs.veredito }}
+      achados: ${{ steps.guardian.outputs.achados }}
+      severidade: ${{ steps.guardian.outputs.severidade_maxima }}
+
+    steps:
+      - name: Checkout do projeto
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # o Guardian usa histórico para regras de tendência
+
+      - name: Checkout do template
+        uses: actions/checkout@v4
+        with:
+          repository: danylo93/esteira-agentica
+          ref: ${{ inputs.versao-template }}
+          path: .template
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Instalar dependências do template
+        run: python -m pip install --disable-pip-version-check -q "PyYAML>=6" "anthropic>=0.60"
+
+      - name: Restaurar histórico da esteira
+        uses: actions/cache/restore@v4
+        with:
+          path: .esteira/historico
+          key: esteira-historico-${{ github.repository }}-${{ github.run_id }}
+          restore-keys: esteira-historico-${{ github.repository }}-
+
+      - name: Executar a esteira
+        id: guardian
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.template
+          ANTHROPIC_API_KEY: ${{ secrets.anthropic-api-key }}
+        run: |
+          python -m esteira executar \
+            --dir "${{ inputs.diretorio }}" \
+            --config "${{ inputs.esteira-config }}" \
+            --guardian-config "${{ inputs.guardian-config }}" \
+            --saida .esteira/relatorios \
+            ${{ inputs.com-llm && '--llm' || '' }} \
+            ${{ inputs.bloquear && '--gate' || '' }}
+
+      - name: Publicar relatórios
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardian-${{ github.run_id }}
+          path: .esteira/relatorios/
+          retention-days: 30
+
+      - name: Guardar histórico para a próxima execução
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .esteira/historico
+          key: esteira-historico-${{ github.repository }}-${{ github.run_id }}
+
+      - name: Comentar no PR
+        if: always() && inputs.comentar-no-pr && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const caminho = '.esteira/relatorios/guardian.md';
+            if (!fs.existsSync(caminho)) return;
+
+            const marcador = '<!-- devops-guardian -->';
+            const corpo = marcador + '\n' + fs.readFileSync(caminho, 'utf8');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+
+            // Edita o comentário anterior em vez de empilhar um por push.
+            const anteriores = await github.rest.issues.listComments({ owner, repo, issue_number });
+            const meu = anteriores.data.find(c => c.body && c.body.includes(marcador));
+            if (meu) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: meu.id, body: corpo });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body: corpo });
+            }

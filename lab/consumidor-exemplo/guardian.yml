@@ -1,0 +1,24 @@
+# Política do Guardian para a squad de checkout.
+#
+# Serviço de criticidade alta: aperta o gate e a cobertura, mas ganha um waiver
+# com prazo para a dependência travada pela migração em andamento.
+
+herda: ../../guardian.yml
+
+gate:
+  falhar_em: media            # mais rígido que o padrão da empresa (alta)
+
+regras:
+  cobertura_minima:
+    minimo: 85.0              # padrão da empresa é 75
+  esteira_lenta:
+    orcamento_s: 900
+  teste_lento:
+    limite_s: 3.0             # testes de integração são naturalmente mais lentos
+
+waivers:
+  - regra: dependencia_vulneravel
+    alvo: requests
+    motivo: "Atualização travada pela migração do gateway de pagamento (RFC-142)"
+    responsavel: "@squad-checkout"
+    ate: "2026-09-30"
