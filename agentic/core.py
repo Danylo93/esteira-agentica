@@ -161,6 +161,11 @@ def audit(root:Path,out:Path, security:bool=False, emit=True) -> dict:
         findings.extend(scan(root,out,cfg))
     else:
         findings.append(finding("security-not-run",".","security","skip","Scanner externo não executado; use --security."))
+    return write_report(out,projects,findings,security)
+
+def write_report(out:Path,projects:list[dict],findings:list[dict],security:bool)->dict:
+    """Write the same evidence schema for independent CI phases and merged audits."""
+    out.mkdir(parents=True,exist_ok=True)
     summary={s:sum(x["status"]==s for x in findings) for s in ("pass","fail","skip","warn")}
     report={"schema":1,"projects":projects,"findings":findings,"summary":summary,"security_enabled":security}
     (out/"report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\n")
@@ -168,4 +173,29 @@ def audit(root:Path,out:Path, security:bool=False, emit=True) -> dict:
     for f in findings:
         rows.append("| "+" | ".join(str(f[k]).replace("|","\\|").replace("\n"," ") for k in ("status","agent","project","check"))+" |")
     (out/"report.md").write_text("\n".join(rows)+"\n")
+    return report
+
+def security_audit(root:Path,out:Path)->dict:
+    """Run scanner/image/SBOM stages independently on a Linux runner."""
+    from .security import scan
+    cfg=config(root); out.mkdir(parents=True,exist_ok=True)
+    return write_report(out,discover(root,cfg),scan(root,out,cfg),True)
+
+def combine_reports(checks:Path,security:Path,out:Path)->dict:
+    """Join reports from the same revision without treating an executed scanner as skipped."""
+    a=json.loads(checks.read_text()); b=json.loads(security.read_text())
+    if a.get("schema")!=1 or b.get("schema")!=1 or a.get("security_enabled") is not False or b.get("security_enabled") is not True:
+        raise ValueError("expected quality-only and security-only reports")
+    def identity(r):
+        return sorted((p["path"],p["kind"],tuple(s["name"] for s in p["steps"])) for p in r["projects"])
+    if identity(a)!=identity(b): raise ValueError("discovered project scope differs between CI phases")
+    if not any(f["check"]=="trivy" and f["category"]=="security" for f in b["findings"]):
+        raise ValueError("security report missing required scanner outcome")
+    findings=[f for f in a["findings"] if not (f["check"]=="security-not-run" and f["status"]=="skip")]
+    if any(f["category"]=="security" for f in findings) or any(f["category"]!="security" for f in b["findings"]): raise ValueError("invalid report phase")
+    findings.extend(b["findings"])
+    if len({f["id"] for f in findings})!=len(findings): raise ValueError("duplicate finding identity")
+    report=write_report(out,a["projects"],findings,True)
+    sbom=security.parent/"sbom.cdx.json"
+    if sbom.is_file(): shutil.copyfile(sbom,out/"sbom.cdx.json")
     return report

@@ -43,7 +43,7 @@ python3 -m agentic discover
 python3 -m agentic audit --security
 ```
 
-O Dependabot complementa a remediação com PRs de atualização de dependências e GitHub Actions. O adopt evita sobrescrever uma instalação existente e copia somente motor, configuração e workflows de CI/manutenção. Revise parâmetros e faça o commit. Para integrar ao GitHub, veja [runbook](docs/runbook.md).
+O Dependabot complementa a remediação com PRs de atualização de dependências e GitHub Actions. O adopt evita sobrescrever uma instalação existente e copia somente motor, configuração e a pipeline CI/CD integrada e a ação composta de toolchains. Revise parâmetros e faça o commit. Para integrar ao GitHub, veja [runbook](docs/runbook.md).
 
 ## Especialistas
 
@@ -64,26 +64,30 @@ O Dependabot complementa a remediação com PRs de atualização de dependência
 
 Os agentes operam por evidências e regras mesmo sem LLM. Com modelo habilitado, especialistas relevantes recebem evidências sanitizadas, propõem diagnóstico e o revisor avalia alterações candidatas. Nenhum resultado de modelo é executado como comando. Correções de código ficam desabilitadas por padrão; PRs exigem validação e revisão humana.
 
-## Fluxo
+## Fluxo único no GitHub Actions
+
+A pipeline [Esteira Agentica CI/CD](.github/workflows/pipeline.yml) executa as fases abaixo no mesmo run. A descoberta habilita apenas as toolchains necessárias; projetos sem laboratório Kubernetes pulam integração/CD.
 
 ```mermaid
 flowchart TD
-  A[Push, PR, agenda] --> B[Architect: detectar stacks]
-  B --> C[Build, QA, Quality]
-  B --> D[DevSecOps & Documentation]
-  C --> E[Relatório + evidência]
+  A[Push, PR, agenda, manual] --> B[Architect: detectar stacks]
+  B --> C[Build, QA, Quality, Docs]
+  B --> D[DevSecOps: Trivy e SBOM]
+  C --> E[Orquestrador: evidências e plano]
   D --> E
-  E --> F[Especialistas + issues]
-  F --> G[Remediator]
-  G --> H[Reviewer]
-  H --> I[Validação isolada sem secrets]
-  I -->|Passou| J[Pull request]
-  I -->|Falhou| K[Issue permanece]
-  J --> L[Revisão e merge]
-  L --> M[CD autorizado]
-  M --> N[SRE no Kubernetes]
-  N -->|Falha de release| O[Rollback restrito]
+  E --> G{Quality Gate}
+  G -->|Aprovado| K[SRE: integração Kubernetes]
+  K -->|Aprovado e autorizado| L[CD: Mac privado]
+  G -->|Bloqueado| I[Issue Tracker]
+  G -->|Plano disponível| R[Remediator: retest e rescan]
+  R --> V[Reviewer: validar sem regressão]
+  V -->|Aprovado| P[PR: revisão e merge]
+  P --> A
+  K -->|Incidente| I
+  L -->|Incidente| I
 ```
+
+A execução agendada reavalia a saúde e possíveis correções a cada duas horas; não implanta automaticamente. Na branch padrão, agentes poderão usar o modelo autorizado; PRs operam sem segredos de IA.
 
 ## Limites reais
 

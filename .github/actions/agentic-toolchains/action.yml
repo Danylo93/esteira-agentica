@@ -1,0 +1,66 @@
+name: Agentic stack toolchains
+description: Provision only the detected toolchains on a GitHub-hosted runner.
+inputs:
+  node:
+    description: Node ecosystem detected
+    default: 'false'
+  java:
+    description: JVM or Android detected
+    default: 'false'
+  go:
+    description: Go detected
+    default: 'false'
+  dotnet:
+    description: .NET detected
+    default: 'false'
+  flutter:
+    description: Flutter detected
+    default: 'false'
+  node-version:
+    description: Node version
+    default: '22'
+  java-version:
+    description: Java version
+    default: '17'
+  python-version:
+    description: Python version for the engine and Python applications
+    default: '3.12'
+  go-version:
+    description: Go version
+    default: stable
+  dotnet-version:
+    description: .NET SDK version
+    default: '8.0.x'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - uses: actions/setup-node@v4
+      if: inputs.node == 'true'
+      with:
+        node-version: ${{ inputs.node-version }}
+    - uses: actions/setup-java@v4
+      if: inputs.java == 'true'
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version }}
+    - uses: actions/setup-go@v5
+      if: inputs.go == 'true'
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: false
+    - uses: actions/setup-dotnet@v4
+      if: inputs.dotnet == 'true'
+      with:
+        dotnet-version: ${{ inputs.dotnet-version }}
+    - uses: subosito/flutter-action@v2
+      if: inputs.flutter == 'true'
+      with:
+        channel: stable
+    - name: Enable Node package managers
+      if: inputs.node == 'true'
+      shell: bash
+      run: |
+        if command -v corepack >/dev/null; then corepack enable; fi

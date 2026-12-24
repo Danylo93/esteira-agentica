@@ -1,6 +1,6 @@
 import argparse,json
 from pathlib import Path
-from .core import audit,config,discover,inventory
+from .core import audit,config,discover,inventory,security_audit,combine_reports
 from .remediation import plan,apply,validate
 from .github import publish_issues
 
@@ -12,6 +12,8 @@ def main():
     parser.add_argument("--root",default=".")
     sub=parser.add_subparsers(dest="action",required=True)
     a=sub.add_parser("audit"); a.add_argument("--out",default=".agentic"); a.add_argument("--security",action="store_true"); a.add_argument("--report-only",action="store_true")
+    a=sub.add_parser("security-audit"); a.add_argument("--out",default=".agentic/security"); a.add_argument("--report-only",action="store_true")
+    a=sub.add_parser("combine"); a.add_argument("--checks",required=True); a.add_argument("--security",required=True); a.add_argument("--out",default=".agentic/baseline")
     sub.add_parser("discover"); sub.add_parser("inventory"); sub.add_parser("dependabot")
     p=sub.add_parser("plan"); p.add_argument("--report",default=".agentic/report.json"); p.add_argument("--out",default=".agentic/plan.json")
     p=sub.add_parser("apply"); p.add_argument("--plan",default=".agentic/plan.json")
@@ -21,6 +23,10 @@ def main():
     args=parser.parse_args(); root=Path(args.root).resolve()
     if args.action=="audit":
         report=audit(root,Path(args.out),args.security); print(json.dumps(report["summary"])); return int(report["summary"]["fail"]>0 and not args.report_only)
+    if args.action=="security-audit":
+        report=security_audit(root,Path(args.out)); print(json.dumps(report["summary"])); return int(report["summary"]["fail"]>0 and not args.report_only)
+    if args.action=="combine":
+        report=combine_reports(Path(args.checks),Path(args.security),Path(args.out)); print(json.dumps(report["summary"])); return 0
     if args.action=="discover": print(json.dumps(discover(root,config(root)),indent=2)); return 0
     if args.action=="dependabot":
         from .dependencies import write
