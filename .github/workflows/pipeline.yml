@@ -234,6 +234,8 @@ jobs:
   verify_remediation:
     name: Reviewer · comprovar correção sem regressão
     needs: [diagnose, remediation_checks, remediation_security]
+    # The original gate intentionally failed; do not inherit its failure when the candidate checks succeeded.
+    if: ${{ !cancelled() && needs.diagnose.result == 'success' && needs.remediation_checks.result == 'success' && needs.remediation_security.result == 'success' }}
     runs-on: ubuntu-latest
     permissions: {contents: read}
     timeout-minutes: 10
