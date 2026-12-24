@@ -95,6 +95,18 @@ class AgenticTest(unittest.TestCase):
         with self.assertRaises(ValueError): apply(self.root,bad)
         apply(self.root,obj)
         self.assertEqual((self.root/"Dockerfile").read_text(),"FROM python:3.12-alpine\nUSER 10001\n")
+    def test_alpine_package_upgrade_uses_real_fix_evidence(self):
+        put(self.root,"Dockerfile","FROM python:3.12-alpine\nUSER 10001\n")
+        cfg={"containers":[{"name":"api","dockerfile":"Dockerfile","alpine_upgrade_base":"python:3.12-alpine"}]}
+        put(self.root,".agentic.json",json.dumps(cfg))
+        f=finding("vulnerability:CVE-example:busybox","api:image","security","fail","fixed available","high",image="api",target_class="os-pkgs",fixed_version="1.2-r1")
+        proposal=plan(self.root,{"projects":[],"findings":[f]})
+        self.assertEqual(proposal["edits"][0]["kind"],"alpine-upgrade")
+        bad=copy.deepcopy(proposal); bad["edits"][0]["content"]=bad["edits"][0]["content"].replace("apk upgrade","apk add")
+        with self.assertRaises(ValueError): apply(self.root,bad)
+        apply(self.root,proposal)
+        self.assertEqual((self.root/"Dockerfile").read_text(),"FROM python:3.12-alpine\nRUN apk upgrade --no-cache\nUSER 10001\n")
+        self.assertFalse(plan(self.root,{"projects":[],"findings":[f]})["edits"])
     def test_redaction(self):
         self.assertNotIn("example-value",redact("token=example-value"))
     def test_symlink_is_rejected(self):
