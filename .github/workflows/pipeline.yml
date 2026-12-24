@@ -60,7 +60,7 @@ jobs:
                   out.write(f"{k}={str(v).lower() if isinstance(v,bool) else v}\n")
           print(json.dumps({"kinds":sorted(kinds),**result}))
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: discovered-stacks, path: .agentic/discovery/, include-hidden-files: true, retention-days: 7}
 
   checks:
@@ -89,7 +89,7 @@ jobs:
           if test -f tests/test_agentic.py; then python -m unittest discover -s tests -v; fi
       - name: Execute application quality checks
         run: python -m agentic audit --report-only --out .agentic/checks
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: quality-evidence, path: .agentic/checks/, include-hidden-files: true, retention-days: 14}
 
   security:
@@ -105,7 +105,7 @@ jobs:
         with: {python-version: '3.12'}
       - name: Filesystem, declared images and SBOM
         run: python -m agentic security-audit --report-only --out .agentic/security
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: security-evidence, path: .agentic/security/, include-hidden-files: true, retention-days: 14}
 
   diagnose:
@@ -145,9 +145,9 @@ jobs:
               out.write(f"has_edits={str(bool(plan['edits'])).lower()}\n")
           PY
           cat .agentic/baseline/report.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: baseline, path: .agentic/baseline/, include-hidden-files: true, retention-days: 14}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: proposal, path: .agentic/proposal/, include-hidden-files: true, retention-days: 7}
 
   gate:
@@ -209,7 +209,7 @@ jobs:
       - run: |
           if test -f tests/test_agentic.py; then python -m unittest discover -s tests -v; fi
       - run: python -m agentic audit --report-only --out .agentic/candidate-checks
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: candidate-quality, path: .agentic/candidate-checks/, include-hidden-files: true, retention-days: 7}
 
   remediation_security:
@@ -228,7 +228,7 @@ jobs:
         with: {name: proposal, path: .agentic/proposal}
       - run: python -m agentic apply --plan .agentic/proposal/plan.json
       - run: python -m agentic security-audit --report-only --out .agentic/candidate-security
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: candidate-security, path: .agentic/candidate-security/, include-hidden-files: true, retention-days: 7}
 
   verify_remediation:
@@ -253,7 +253,7 @@ jobs:
       - run: python -m agentic combine --checks .agentic/candidate-checks/report.json --security .agentic/candidate-security/report.json --out .agentic/candidate
       - run: python -m agentic validate --baseline .agentic/baseline/report.json --candidate .agentic/candidate/report.json --plan .agentic/proposal/plan.json
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with: {name: candidate, path: .agentic/candidate/, include-hidden-files: true, retention-days: 7, if-no-files-found: warn}
 
   publish_fix:
