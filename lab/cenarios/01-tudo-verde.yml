@@ -1,9 +1,0 @@
-nome: Tudo verde
-descricao: >
-  A aplicação de exemplo sem nenhuma mutação. Serve de linha de base: é o
-  histórico deste cenário que dá ao Guardian a mediana de cobertura, duração e
-  tamanho de artefato usada pelas regras de tendência.
-esperado: >
-  APROVADO, sem achados de severidade média ou maior.
-
-mutacoes: []

@@ -1,0 +1,52 @@
+name: Agentic CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    runs-on: ${{ vars.AGENTIC_RUNNER == 'macos-latest' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Install scanner on macOS
+        if: runner.os == 'macOS'
+        run: brew install trivy
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: subosito/flutter-action@v2
+        if: ${{ hashFiles('**/pubspec.yaml') != '' }}
+        with: {channel: stable}
+      - name: Enable package manager support
+        run: |
+          if command -v corepack >/dev/null; then corepack enable; fi
+      - name: Test the agent platform if present
+        run: |
+          if test -f tests/test_agentic.py; then python -m unittest discover -s tests -v; fi
+      - name: Audit and enforce quality gates
+        run: python -m agentic audit --security --out .agentic/ci
+      - name: Specialists report (deterministic, no secrets)
+        if: ${{ always() && hashFiles('.agentic/ci/report.json') != '' }}
+        run: python -m agentic plan --report .agentic/ci/report.json --out .agentic/ci/plan.json
+      - name: CI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentic-ci-evidence
+          path: .agentic/ci/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Job summary
+        if: ${{ always() && hashFiles('.agentic/ci/report.md') != '' }}
+        run: cat .agentic/ci/report.md >> "$GITHUB_STEP_SUMMARY"

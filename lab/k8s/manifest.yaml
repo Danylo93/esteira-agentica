@@ -1,0 +1,135 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agentic-lab
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agentic-controller
+  namespace: agentic-lab
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: agentic-controller
+  namespace: agentic-lab
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get","list","patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get","list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get","list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: agentic-controller
+  namespace: agentic-lab
+subjects:
+  - kind: ServiceAccount
+    name: agentic-controller
+    namespace: agentic-lab
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: agentic-controller
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo
+  namespace: agentic-lab
+  labels:
+    app.kubernetes.io/name: demo
+    agentic.devops/managed: "true"
+    agentic.devops/autoremediate: "true"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: 90
+  selector:
+    matchLabels: {app: agentic-demo}
+  template:
+    metadata:
+      labels: {app: agentic-demo}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: demo
+          image: esteira-agentica/demo:1.0.0
+          imagePullPolicy: Never
+          ports: [{containerPort: 8080}]
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8080}
+            periodSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo
+  namespace: agentic-lab
+spec:
+  selector: {app: agentic-demo}
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentic-controller
+  namespace: agentic-lab
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: agentic-controller}
+  template:
+    metadata:
+      labels: {app: agentic-controller}
+    spec:
+      serviceAccountName: agentic-controller
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: controller
+          image: esteira-agentica/controller:1.0.0
+          imagePullPolicy: Never
+          args: ["--namespace","agentic-lab"]
+          env:
+            - {name: AGENTIC_RUNTIME_MODE, value: "repair"}
+            - {name: AGENTIC_POLL_SECONDS, value: "5"}
+            - {name: AGENTIC_FAILURE_GRACE, value: "20"}
+            - {name: AGENTIC_COOLDOWN, value: "300"}
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}

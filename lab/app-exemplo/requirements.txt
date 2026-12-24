@@ -1,7 +1,0 @@
-# Manifesto lido pelo estágio de segurança. A aplicação de exemplo em si só usa
-# a biblioteca padrão — estas entradas existem para a auditoria ter o que auditar.
-requests==2.32.3
-urllib3==2.2.3
-jinja2==3.1.4
-pyyaml==6.0.2
-cryptography==43.0.1

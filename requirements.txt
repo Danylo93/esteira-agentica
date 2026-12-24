@@ -1,6 +1,0 @@
-# Dependências do framework da esteira.
-PyYAML>=6.0
-
-# Opcional: habilita `--llm` (a síntese executiva do Guardian pelo Claude).
-# Sem isto tudo funciona; só o resumo passa a ser o determinístico.
-# anthropic>=0.60

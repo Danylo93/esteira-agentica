@@ -1,8 +1,8 @@
-# Saída do laboratório: workspaces, histórico e relatórios gerados
-.esteira/
-
+.agentic/
 __pycache__/
 *.py[cod]
 .venv/
-venv/
 .env
+.env.*
+!.env.example
+*.kubeconfig

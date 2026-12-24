@@ -1,0 +1,36 @@
+{
+  "max_depth": 6,
+  "timeout_seconds": 600,
+  "exclude": [],
+  "security": {
+    "block_severities": [
+      "HIGH",
+      "CRITICAL"
+    ]
+  },
+  "remediation": {
+    "allow_ai_edits": false,
+    "max_files": 5,
+    "max_bytes_per_file": 24000,
+    "allowed_prefixes": [
+      "lab/demo/",
+      "src/",
+      "app/",
+      "lib/",
+      "tests/",
+      "docs/"
+    ]
+  },
+  "containers": [
+    {
+      "name": "demo",
+      "context": "lab/demo",
+      "dockerfile": "lab/demo/Dockerfile"
+    },
+    {
+      "name": "controller",
+      "context": ".",
+      "dockerfile": "lab/Controller.Dockerfile"
+    }
+  ]
+}
