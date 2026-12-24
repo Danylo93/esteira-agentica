@@ -122,9 +122,9 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: quality-evidence, path: .agentic/checks}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: security-evidence, path: .agentic/security}
       - name: Merge evidence and route relevant specialists
         id: diagnostic
@@ -203,7 +203,7 @@ jobs:
           java-version: ${{ vars.AGENTIC_JAVA_VERSION || '17' }}
           go-version: ${{ vars.AGENTIC_GO_VERSION || 'stable' }}
           dotnet-version: ${{ vars.AGENTIC_DOTNET_VERSION || '8.0.x' }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: proposal, path: .agentic/proposal}
       - run: python -m agentic apply --plan .agentic/proposal/plan.json
       - run: |
@@ -224,7 +224,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: proposal, path: .agentic/proposal}
       - run: python -m agentic apply --plan .agentic/proposal/plan.json
       - run: python -m agentic security-audit --report-only --out .agentic/candidate-security
@@ -242,13 +242,13 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: baseline, path: .agentic/baseline}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: proposal, path: .agentic/proposal}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: candidate-quality, path: .agentic/candidate-checks}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: candidate-security, path: .agentic/candidate-security}
       - run: python -m agentic combine --checks .agentic/candidate-checks/report.json --security .agentic/candidate-security/report.json --out .agentic/candidate
       - run: python -m agentic validate --baseline .agentic/baseline/report.json --candidate .agentic/candidate/report.json --plan .agentic/proposal/plan.json
@@ -268,7 +268,7 @@ jobs:
         with: {persist-credentials: false, ref: '${{ github.sha }}'}
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {name: proposal, path: .agentic/proposal}
       - name: Open validated PR (never merge directly)
         env:
@@ -343,7 +343,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: github.event_name != 'pull_request' && needs.diagnose.result == 'success'
         with: {name: baseline, path: .agentic/baseline}
       - name: Publish trusted evidence or same-repository PR failure metadata
