@@ -25,12 +25,24 @@
     {
       "name": "demo",
       "context": "lab/demo",
-      "dockerfile": "lab/demo/Dockerfile"
+      "dockerfile": "lab/demo/Dockerfile",
+      "base_image_replacements": [
+        {
+          "from": "python:3.12-slim",
+          "to": "python:3.12-alpine"
+        }
+      ]
     },
     {
       "name": "controller",
       "context": ".",
-      "dockerfile": "lab/Controller.Dockerfile"
+      "dockerfile": "lab/Controller.Dockerfile",
+      "base_image_replacements": [
+        {
+          "from": "python:3.12-slim",
+          "to": "python:3.12-alpine"
+        }
+      ]
     }
   ]
 }

@@ -40,7 +40,11 @@ def parse_results(data:dict, block:set[str]) -> list[dict]:
                 if category=="secret": detail="Possible credential detected; inspect securely and rotate if confirmed."
                 check=f"{category}:{detector}"
                 if category=="vulnerability": check+=":"+str(item.get("PkgName",""))[:150]
-                issues.append(finding(check,target,"security","fail" if severity in block or category=="secret" else "warn",detail,severity.lower(),scanner="trivy"))
+                metadata={"scanner":"trivy","target_class":str(result.get("Class") or "")}
+                if category=="vulnerability":
+                    metadata.update(vulnerability_id=detector,package=str(item.get("PkgName") or ""),installed_version=str(item.get("InstalledVersion") or ""),fixed_version=str(item.get("FixedVersion") or ""))
+                if result.get("AgenticImage"): metadata["image"]=str(result["AgenticImage"])
+                issues.append(finding(check,target,"security","fail" if severity in block or category=="secret" else "warn",detail,severity.lower(),**metadata))
     return list({i["id"]:i for i in issues}.values())
 
 def scan(root:Path,out:Path,cfg:dict) -> list[dict]:
@@ -74,7 +78,7 @@ def scan_image(root:Path,container:dict,block:set[str],scanner_image:str)->list[
     except (KeyError,ValueError):
         return [finding("image-config",name,"security","fail","Invalid image paths.","high")]
     tag=f"agentic-scan/{name}:{os.getpid()}"
-    code,detail=run_command(["docker","build","-f",str(dockerfile),"-t",tag,str(ctx)],root,1200)
+    code,detail=run_command(["docker","build","--pull","-f",str(dockerfile),"-t",tag,str(ctx)],root,1200)
     if code: return [finding("image-build",name,"security","fail",detail,"high")]
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -87,7 +91,9 @@ def scan_image(root:Path,container:dict,block:set[str],scanner_image:str)->list[
             if proc.returncode: return [finding("image-scan",name,"security","fail",redact(proc.stderr)[-1500:],"high")]
             try: data=json.loads(proc.stdout)
             except ValueError: return [finding("image-scan",name,"security","fail","Invalid image scan output.","high")]
-            for row in data.get("Results") or []: row["Target"]=name+":"+str(row.get("Target") or "image")
+            for row in data.get("Results") or []:
+                row["Target"]=name+":"+str(row.get("Target") or "image")
+                row["AgenticImage"]=name
             return [finding("image-scan",name,"security","pass","Image scanned.","info")]+parse_results(data,block)
     except (OSError,subprocess.TimeoutExpired) as e: return [finding("image-scan",name,"security","fail",type(e).__name__,"high")]
     finally:

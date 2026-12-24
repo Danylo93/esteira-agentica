@@ -81,6 +81,20 @@ class AgenticTest(unittest.TestCase):
             result=publish_issues({"findings":[f]},"test/repo","test-token")
             self.assertEqual(result[0]["state"],"existing")
             self.assertEqual(api.call_args_list[1].args[3],"PATCH")
+    def test_pre_authorized_base_remediation(self):
+        from agentic.remediation import base_edit
+        put(self.root,"Dockerfile","FROM python:3.12-slim\nUSER 10001\n")
+        container={"name":"api","dockerfile":"Dockerfile","base_image_replacements":[{"from":"python:3.12-slim","to":"python:3.12-alpine"}]}
+        put(self.root,".agentic.json",json.dumps({"containers":[container]}))
+        f=finding("vulnerability:CVE-example:lib","api:image","security","fail","no fixed version","high",image="api",target_class="os-pkgs")
+        report={"projects":[],"findings":[f]}
+        obj=plan(self.root,report)
+        self.assertEqual(len(obj["edits"]),1)
+        self.assertEqual(obj["edits"][0]["kind"],"base-image")
+        bad=copy.deepcopy(obj); bad["edits"][0]["content"]+="RUN evil-command\n"
+        with self.assertRaises(ValueError): apply(self.root,bad)
+        apply(self.root,obj)
+        self.assertEqual((self.root/"Dockerfile").read_text(),"FROM python:3.12-alpine\nUSER 10001\n")
     def test_redaction(self):
         self.assertNotIn("example-value",redact("token=example-value"))
     def test_symlink_is_rejected(self):

@@ -31,8 +31,16 @@ up() {
   local demo_tag controller_tag
   demo_tag="$(python3 -c 'import hashlib,pathlib; h=hashlib.sha256(); [h.update(p.read_bytes()) for p in sorted(pathlib.Path("lab/demo").rglob("*")) if p.is_file() and "__pycache__" not in p.parts]; print(h.hexdigest()[:16])')"
   controller_tag="$(python3 -c 'import hashlib,pathlib; h=hashlib.sha256(pathlib.Path("lab/Controller.Dockerfile").read_bytes()); [h.update(p.read_bytes()) for p in sorted(pathlib.Path("agentic").glob("*.py"))]; print(h.hexdigest()[:16])')"
-  docker build -t "esteira-agentica/demo:$demo_tag" lab/demo
-  docker build -f lab/Controller.Dockerfile -t "esteira-agentica/controller:$controller_tag" .
+  docker build --pull -t "esteira-agentica/demo:$demo_tag" lab/demo
+  docker build --pull -f lab/Controller.Dockerfile -t "esteira-agentica/controller:$controller_tag" .
+  # Use the built image IDs as deployment tags, so a patched base also causes a rollout.
+  local demo_id controller_id
+  demo_id="$(docker image inspect --format '{{.Id}}' "esteira-agentica/demo:$demo_tag")"
+  controller_id="$(docker image inspect --format '{{.Id}}' "esteira-agentica/controller:$controller_tag")"
+  docker tag "esteira-agentica/demo:$demo_tag" "esteira-agentica/demo:${demo_id#sha256:}"
+  docker tag "esteira-agentica/controller:$controller_tag" "esteira-agentica/controller:${controller_id#sha256:}"
+  demo_tag="${demo_id#sha256:}"
+  controller_tag="${controller_id#sha256:}"
   kind load docker-image --name "$CLUSTER" "esteira-agentica/demo:$demo_tag" "esteira-agentica/controller:$controller_tag"
   sed -e "s|esteira-agentica/demo:1.0.0|esteira-agentica/demo:$demo_tag|g" -e "s|esteira-agentica/controller:1.0.0|esteira-agentica/controller:$controller_tag|g" lab/k8s/manifest.yaml | k apply -f -
   k rollout status deploy/demo --timeout=180s
