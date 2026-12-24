@@ -107,6 +107,25 @@ class AgenticTest(unittest.TestCase):
         apply(self.root,proposal)
         self.assertEqual((self.root/"Dockerfile").read_text(),"FROM python:3.12-alpine\nRUN apk upgrade --no-cache\nUSER 10001\n")
         self.assertFalse(plan(self.root,{"projects":[],"findings":[f]})["edits"])
+    def test_split_pipeline_combines_evidence(self):
+        from agentic.core import security_audit,combine_reports
+        put(self.root,"pyproject.toml","[project]\nname='demo'\n")
+        put(self.root,"tests/test_ok.py","import unittest\nclass T(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n")
+        put(self.root,"README.md","# Demo\n")
+        put(self.root,"docs/agentic-inventory.md",inventory(discover(self.root,{})))
+        checks=audit(self.root,self.root/".agentic/checks",emit=False)
+        self.assertEqual(checks["summary"]["skip"],1)
+        with patch("agentic.security.scan",return_value=[finding("trivy",".","security","fail","scanner blocked CVE","high")]):
+            sec=security_audit(self.root,self.root/".agentic/security")
+        report=combine_reports(self.root/".agentic/checks/report.json",self.root/".agentic/security/report.json",self.root/".agentic/baseline")
+        self.assertTrue(report["security_enabled"])
+        self.assertEqual(report["summary"]["fail"],1)
+        self.assertEqual(report["summary"]["skip"],0)
+        self.assertEqual(report["summary"]["pass"],checks["summary"]["pass"])
+        sec["projects"]=[]
+        put(self.root,".agentic/security/report.json",json.dumps(sec))
+        with self.assertRaises(ValueError):
+            combine_reports(self.root/".agentic/checks/report.json",self.root/".agentic/security/report.json",self.root/".agentic/invalid")
     def test_redaction(self):
         self.assertNotIn("example-value",redact("token=example-value"))
     def test_symlink_is_rejected(self):

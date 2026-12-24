@@ -1,0 +1,393 @@
+name: Esteira Agentica CI/CD
+run-name: ${{ github.workflow }} · ${{ github.event_name }} · ${{ github.head_ref || github.ref_name }}
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */2 * * *'
+
+permissions: {}
+concurrency:
+  group: agentic-pipeline-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  discover:
+    name: Architect · descobrir stacks
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.detect.outputs.runner }}
+      node: ${{ steps.detect.outputs.node }}
+      java: ${{ steps.detect.outputs.java }}
+      go: ${{ steps.detect.outputs.go }}
+      dotnet: ${{ steps.detect.outputs.dotnet }}
+      flutter: ${{ steps.detect.outputs.flutter }}
+      lab: ${{ steps.detect.outputs.lab }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Discover architecture and select runner
+        id: detect
+        env:
+          PREFERRED_RUNNER: ${{ vars.AGENTIC_RUNNER }}
+        run: |
+          mkdir -p .agentic/discovery
+          python -m agentic discover > .agentic/discovery/projects.json
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          projects=json.load(open(".agentic/discovery/projects.json"))
+          kinds={p["kind"] for p in projects}
+          configured=os.getenv("PREFERRED_RUNNER","")
+          if configured and configured not in ("ubuntu-latest","macos-latest"):
+              raise ValueError("AGENTIC_RUNNER must name a GitHub-hosted Ubuntu or macOS runner")
+          result={
+            "runner": configured or ("macos-latest" if kinds & {"ios-xcode","swift"} else "ubuntu-latest"),
+            "node": bool(kinds & {"node","frontend","react-native"}),
+            "java": bool(kinds & {"java-maven","java-gradle","android-gradle"}),
+            "go": "go" in kinds,
+            "dotnet": "dotnet" in kinds,
+            "flutter": "flutter" in kinds,
+            "lab": all(Path(p).is_file() for p in ["Makefile","lab/kind.yaml","lab/k8s/manifest.yaml","scripts/lab.sh"]),
+          }
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              for k,v in result.items():
+                  out.write(f"{k}={str(v).lower() if isinstance(v,bool) else v}\n")
+          print(json.dumps({"kinds":sorted(kinds),**result}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with: {name: discovered-stacks, path: .agentic/discovery/, include-hidden-files: true, retention-days: 7}
+
+  checks:
+    name: Build · QA · qualidade e documentação
+    needs: discover
+    runs-on: ${{ needs.discover.outputs.runner }}
+    permissions: {contents: read}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/agentic-toolchains
+        with:
+          node: ${{ needs.discover.outputs.node }}
+          java: ${{ needs.discover.outputs.java }}
+          go: ${{ needs.discover.outputs.go }}
+          dotnet: ${{ needs.discover.outputs.dotnet }}
+          flutter: ${{ needs.discover.outputs.flutter }}
+          python-version: ${{ vars.AGENTIC_PYTHON_VERSION || '3.12' }}
+          node-version: ${{ vars.AGENTIC_NODE_VERSION || '22' }}
+          java-version: ${{ vars.AGENTIC_JAVA_VERSION || '17' }}
+          go-version: ${{ vars.AGENTIC_GO_VERSION || 'stable' }}
+          dotnet-version: ${{ vars.AGENTIC_DOTNET_VERSION || '8.0.x' }}
+      - name: Test the agent platform if present
+        run: |
+          if test -f tests/test_agentic.py; then python -m unittest discover -s tests -v; fi
+      - name: Execute application quality checks
+        run: python -m agentic audit --report-only --out .agentic/checks
+      - uses: actions/upload-artifact@v4
+        with: {name: quality-evidence, path: .agentic/checks/, include-hidden-files: true, retention-days: 14}
+
+  security:
+    name: DevSecOps · CVEs, secrets, IaC e SBOM
+    needs: discover
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Filesystem, declared images and SBOM
+        run: python -m agentic security-audit --report-only --out .agentic/security
+      - uses: actions/upload-artifact@v4
+        with: {name: security-evidence, path: .agentic/security/, include-hidden-files: true, retention-days: 14}
+
+  diagnose:
+    name: Orquestrador · especialistas e plano de correção
+    needs: [checks, security]
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 15
+    outputs:
+      fail_count: ${{ steps.diagnostic.outputs.fail_count }}
+      has_edits: ${{ steps.diagnostic.outputs.has_edits }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/download-artifact@v4
+        with: {name: quality-evidence, path: .agentic/checks}
+      - uses: actions/download-artifact@v4
+        with: {name: security-evidence, path: .agentic/security}
+      - name: Merge evidence and route relevant specialists
+        id: diagnostic
+        env:
+          AGENTIC_LLM_ENABLED: ${{ github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && vars.AGENTIC_LLM_ENABLED || 'false' }}
+          AGENTIC_LLM_BASE_URL: ${{ vars.AGENTIC_LLM_BASE_URL || 'https://api.openai.com/v1' }}
+          AGENTIC_LLM_MODEL: ${{ vars.AGENTIC_LLM_MODEL }}
+          AGENTIC_LLM_API_KEY: ${{ github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && secrets.AGENTIC_LLM_API_KEY || '' }}
+        run: |
+          python -m agentic combine --checks .agentic/checks/report.json --security .agentic/security/report.json --out .agentic/baseline
+          python -m agentic plan --report .agentic/baseline/report.json --out .agentic/proposal/plan.json
+          python - <<'PY'
+          import json,os
+          report=json.load(open(".agentic/baseline/report.json"))
+          plan=json.load(open(".agentic/proposal/plan.json"))
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              out.write(f"fail_count={report['summary']['fail']}\n")
+              out.write(f"has_edits={str(bool(plan['edits'])).lower()}\n")
+          PY
+          cat .agentic/baseline/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: {name: baseline, path: .agentic/baseline/, include-hidden-files: true, retention-days: 14}
+      - uses: actions/upload-artifact@v4
+        with: {name: proposal, path: .agentic/proposal/, include-hidden-files: true, retention-days: 7}
+
+  gate:
+    name: Quality Gate · decisão Go/No-Go
+    needs: [discover, checks, security, diagnose]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Block on failure, missing evidence or incomplete execution
+        env:
+          DISCOVERY: ${{ needs.discover.result }}
+          CHECKS: ${{ needs.checks.result }}
+          SECURITY: ${{ needs.security.result }}
+          DIAGNOSE: ${{ needs.diagnose.result }}
+          FAIL_COUNT: ${{ needs.diagnose.outputs.fail_count }}
+        run: |
+          if [[ "$DISCOVERY" != success || "$CHECKS" != success || "$SECURITY" != success || "$DIAGNOSE" != success ]]; then
+            echo "::error::Required pipeline phase failed or did not run."
+            exit 1
+          fi
+          if [[ ! "$FAIL_COUNT" =~ ^[0-9]+$ ]]; then
+            echo "::error::Missing or invalid merged evidence."
+            exit 1
+          fi
+          if [[ "$FAIL_COUNT" -ne 0 ]]; then
+            echo "::error::$FAIL_COUNT blocking finding(s). CD blocked; remediation may proceed."
+            exit 1
+          fi
+          echo "Quality Gate: PASS"
+          echo "### Quality Gate: aprovado" >> "$GITHUB_STEP_SUMMARY"
+
+  remediation_checks:
+    name: Remediator · retest de código
+    needs: [discover, diagnose, gate]
+    if: ${{ !cancelled() && needs.gate.result == 'failure' && needs.diagnose.result == 'success' && needs.diagnose.outputs.has_edits == 'true' }}
+    runs-on: ${{ needs.discover.outputs.runner }}
+    permissions: {contents: read}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/agentic-toolchains
+        with:
+          node: ${{ needs.discover.outputs.node }}
+          java: ${{ needs.discover.outputs.java }}
+          go: ${{ needs.discover.outputs.go }}
+          dotnet: ${{ needs.discover.outputs.dotnet }}
+          flutter: ${{ needs.discover.outputs.flutter }}
+          python-version: ${{ vars.AGENTIC_PYTHON_VERSION || '3.12' }}
+          node-version: ${{ vars.AGENTIC_NODE_VERSION || '22' }}
+          java-version: ${{ vars.AGENTIC_JAVA_VERSION || '17' }}
+          go-version: ${{ vars.AGENTIC_GO_VERSION || 'stable' }}
+          dotnet-version: ${{ vars.AGENTIC_DOTNET_VERSION || '8.0.x' }}
+      - uses: actions/download-artifact@v4
+        with: {name: proposal, path: .agentic/proposal}
+      - run: python -m agentic apply --plan .agentic/proposal/plan.json
+      - run: |
+          if test -f tests/test_agentic.py; then python -m unittest discover -s tests -v; fi
+      - run: python -m agentic audit --report-only --out .agentic/candidate-checks
+      - uses: actions/upload-artifact@v4
+        with: {name: candidate-quality, path: .agentic/candidate-checks/, include-hidden-files: true, retention-days: 7}
+
+  remediation_security:
+    name: Remediator · novo scan
+    needs: [diagnose, gate]
+    if: ${{ !cancelled() && needs.gate.result == 'failure' && needs.diagnose.result == 'success' && needs.diagnose.outputs.has_edits == 'true' }}
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/download-artifact@v4
+        with: {name: proposal, path: .agentic/proposal}
+      - run: python -m agentic apply --plan .agentic/proposal/plan.json
+      - run: python -m agentic security-audit --report-only --out .agentic/candidate-security
+      - uses: actions/upload-artifact@v4
+        with: {name: candidate-security, path: .agentic/candidate-security/, include-hidden-files: true, retention-days: 7}
+
+  verify_remediation:
+    name: Reviewer · comprovar correção sem regressão
+    needs: [diagnose, remediation_checks, remediation_security]
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/download-artifact@v4
+        with: {name: baseline, path: .agentic/baseline}
+      - uses: actions/download-artifact@v4
+        with: {name: proposal, path: .agentic/proposal}
+      - uses: actions/download-artifact@v4
+        with: {name: candidate-quality, path: .agentic/candidate-checks}
+      - uses: actions/download-artifact@v4
+        with: {name: candidate-security, path: .agentic/candidate-security}
+      - run: python -m agentic combine --checks .agentic/candidate-checks/report.json --security .agentic/candidate-security/report.json --out .agentic/candidate
+      - run: python -m agentic validate --baseline .agentic/baseline/report.json --candidate .agentic/candidate/report.json --plan .agentic/proposal/plan.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: candidate, path: .agentic/candidate/, include-hidden-files: true, retention-days: 7, if-no-files-found: warn}
+
+  publish_fix:
+    name: Remediator · abrir pull request validado
+    needs: [diagnose, verify_remediation]
+    if: ${{ !cancelled() && needs.verify_remediation.result == 'success' && github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    permissions: {contents: write, pull-requests: write}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, ref: '${{ github.sha }}'}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/download-artifact@v4
+        with: {name: proposal, path: .agentic/proposal}
+      - name: Open validated PR (never merge directly)
+        env:
+          GH_TOKEN: ${{ secrets.AGENTIC_PR_TOKEN || github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: python -m agentic.publish
+
+  kubernetes:
+    name: SRE · integração Kubernetes e chaos test
+    needs: [discover, gate]
+    if: ${{ needs.gate.result == 'success' && needs.discover.outputs.lab == 'true' && (github.event_name != 'schedule' || vars.AGENTIC_K8S_SCHEDULE == 'true') }}
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Install Kind and kubectl
+        run: |
+          if ! command -v kind >/dev/null; then
+            go install sigs.k8s.io/kind@v0.33.0
+            echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          fi
+          if ! command -v kubectl >/dev/null; then
+            version=$(curl --fail --silent --show-error --location https://dl.k8s.io/release/stable.txt)
+            curl --fail --silent --show-error --location -o kubectl "https://dl.k8s.io/release/$version/bin/linux/amd64/kubectl"
+            curl --fail --silent --show-error --location -o kubectl.sha256 "https://dl.k8s.io/release/$version/bin/linux/amd64/kubectl.sha256"
+            echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check
+            chmod +x kubectl
+            echo "$PWD" >> "$GITHUB_PATH"
+          fi
+      - run: make up
+      - run: make demo
+      - if: always()
+        run: make status || true
+      - if: always()
+        run: make down || true
+
+  deploy:
+    name: CD · deploy no Mac autorizado
+    needs: [discover, gate, kubernetes]
+    if: ${{ needs.gate.result == 'success' && needs.kubernetes.result == 'success' && github.event.repository.private == true && github.event_name != 'pull_request' && github.event_name != 'schedule' && github.ref_name == github.event.repository.default_branch && vars.AGENTIC_LOCAL_CD == 'true' }}
+    runs-on: [self-hosted, agentic-lab]
+    environment: local-lab
+    permissions: {contents: read}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Revalidate and deploy only the trusted revision
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 -m agentic audit --security
+          make up
+
+  issues:
+    name: Issue Tracker · registrar incidentes e findings
+    needs: [discover, checks, security, diagnose, gate, kubernetes, deploy]
+    if: >-
+      ${{ always() && !cancelled() &&
+          (needs.gate.result == 'failure' || needs.kubernetes.result == 'failure' || needs.deploy.result == 'failure') &&
+          ((github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch) ||
+           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+    runs-on: ubuntu-latest
+    permissions: {contents: read, issues: write}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.repository.default_branch || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/download-artifact@v4
+        if: github.event_name != 'pull_request' && needs.diagnose.result == 'success'
+        with: {name: baseline, path: .agentic/baseline}
+      - name: Publish trusted evidence or same-repository PR failure metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE_STATUS: ${{ needs.gate.result }}
+          K8S_STATUS: ${{ needs.kubernetes.result }}
+          CD_STATUS: ${{ needs.deploy.result }}
+        run: |
+          python - <<'PY'
+          import os,json
+          from pathlib import Path
+          from agentic.core import finding
+          p=Path(".agentic/baseline/report.json")
+          report=json.loads(p.read_text()) if p.is_file() else {"findings":[]}
+          # PR runs consume only trusted base code and event metadata, never PR artifacts.
+          failed=any(f.get("status")=="fail" for f in report["findings"])
+          branch=os.getenv("GITHUB_HEAD_REF") or os.environ["GITHUB_REF_NAME"]
+          url=f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+          for stage,status in [("quality-gate",os.environ["GATE_STATUS"]),("kubernetes",os.environ["K8S_STATUS"]),("deploy",os.environ["CD_STATUS"])]:
+              if status=="failure" and (stage!="quality-gate" or not failed):
+                  report["findings"].append(finding("pipeline:"+stage,branch[:200],"runtime" if stage!="quality-gate" else "build","fail",f"Pipeline stage {stage} failed. Evidence: {url}","high"))
+          dest=Path(".agentic/issue-report.json"); dest.parent.mkdir(parents=True,exist_ok=True)
+          dest.write_text(json.dumps(report))
+          PY
+          python -m agentic issues --report .agentic/issue-report.json
+
+  summary:
+    name: Resultado · relatório integrado
+    needs: [discover, checks, security, diagnose, gate, remediation_checks, remediation_security, verify_remediation, publish_fix, kubernetes, deploy, issues]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import os,json
+          results=json.loads(os.environ["RESULTS"])
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as out:
+              out.write("# Esteira Agentica CI/CD\n\n| Etapa | Resultado |\n|---|---|\n")
+              for name,v in results.items():
+                  out.write(f"| {name} | {v['result']} |\n")
+              out.write("\nRemediações validadas geram PR; somente o Quality Gate aprovado permite CD.\n")
+          PY

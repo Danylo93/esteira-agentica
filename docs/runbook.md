@@ -49,12 +49,13 @@ Se já existir repositório ou remote, não rode essa sequência; revise `git re
 
 No GitHub:
 - Actions > General: permita workflows e, se usar GITHUB_TOKEN para PR, habilite “Allow GitHub Actions to create and approve pull requests” conforme política da organização.
-- Configure regra de proteção para a default branch: exija Agentic CI / audit, revisão humana e bloqueie push direto. Exija Kubernetes Lab Integration / kind-smoke somente quando esse workflow realmente rodar.
-- `Agentic CI`: push/PR/dispatch, somente read, bloqueia falhas críticas/altas e falhas de build/teste/documentação.
-- `Agentic Maintenance`: push da default branch, a cada 2h e manual; audit, diagnóstico, issues, validação e PR. Gera até 25 issues por ciclo e deduplica por fingerprint.
-- `Agentic CI failure issues`: issue deduplicada por branch de origem ao falhar o CI do mesmo repositório; ignora forks e não baixa artefatos não confiáveis.
-- `Kubernetes Lab Integration`: valida cluster efêmero e teste de rollback em mudanças relevantes ou dispatch.
-- `Local Lab CD`: desabilitado até habilitação explícita de runner dedicado.
+- Configure regra de proteção para a default branch: exija `Quality Gate · decisão Go/No-Go`, revisão humana e bloqueie push direto. Em projetos com o lab, exija também `SRE · integração Kubernetes e chaos test` quando executado.
+- Há uma única pipeline: `Esteira Agentica CI/CD` (`.github/workflows/pipeline.yml`), ativada no push, PR, manual e a cada 2h.
+- Architect detecta stacks; Build/QA/Docs e DevSecOps executam em paralelo. O scanner sempre usa Ubuntu, mesmo se os testes da aplicação exigirem macOS.
+- O Orquestrador combina os relatórios e executa especialistas; o Quality Gate bloqueia CD se qualquer etapa obrigatória estiver incompleta ou apresentar falha.
+- No caminho de falha, a remediação proposta executa retest e novo scan em jobs isolados. Reviewer libera a proposta apenas sem regressão e com todos os bloqueios resolvidos. Só branches confiáveis permitem publicar PR.
+- O Issue Tracker registra problemas detalhados na default branch e metadados mínimos de PRs do próprio repo; ignora PRs de forks e não baixa artefatos de PR no job privilegiado.
+- No caminho saudável, Kubernetes executa o teste efêmero se o lab estiver presente. CD só roda na default branch de repo privado, com integração aprovada, runner dedicado e opt-in. Execuções agendadas não fazem deploy; `AGENTIC_K8S_SCHEDULE=true` habilita smoke agendado.
 
 PRs criados pelo GITHUB_TOKEN podem depender de aprovação do workflow. Para execução automática sem essa aprovação, use um token de GitHub App ou PAT fine-grained restrito ao repo com Contents e Pull requests: Read/write, armazenado no secret `AGENTIC_PR_TOKEN`. Não use token pessoal amplo; veja https://docs.github.com/en/actions/concepts/security/github_token. Faça merge manual após revisão. Issues não são fechadas automaticamente — confirme a solução. O arquivo .github/dependabot.yml agenda atualizações de dependências detectadas; no GitHub, ative Dependabot alerts e security updates conforme suas políticas. Dependabot cria PRs com lockfiles reais em vez de inventar versões. Não habilite auto-merge sem branch protection e política de atualização.
 
@@ -73,7 +74,7 @@ Para testar com um servidor compatível local (por exemplo, Ollama com /v1), use
 Localmente, pode definir as mesmas variáveis no ambiente, sem salvar chaves no repo. Endpoint HTTP somente loopback; quando usar serviço local compatível, configure seu base URL e modelo. O plano registra explicações individuais em `.agentic/plan.json`. Se LLM falhar, mantém diagnóstico por evidência e correções determinísticas.
 
 ### CD do Mac
-Não exponha kube-apiserver nem Docker pela internet. Configure runner self-hosted dedicado com label `agentic-lab` seguindo https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/adding-self-hosted-runners. Use somente num repositório privado e com branch protegida; não execute PRs/forks no runner. O runner precisa de Docker Desktop iniciado, ferramentas e PATH. Defina environment `local-lab` e variable `AGENTIC_LOCAL_CD=true`. O workflow roda só na default branch e repete a auditoria antes de atualizar o cluster. O Kind CI remoto é efêmero; não acessa seu Mac.
+Não exponha kube-apiserver nem Docker pela internet. Configure runner self-hosted dedicado com label `agentic-lab` seguindo https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/adding-self-hosted-runners. Use somente num repositório privado e com branch protegida; não execute PRs/forks no runner. O runner precisa de Docker Desktop iniciado, ferramentas e PATH. Defina environment `local-lab` e variable `AGENTIC_LOCAL_CD=true`. O job de CD na pipeline verifica que o repositório é privado, roda só na default branch e repete a auditoria antes de atualizar o cluster. O Kind CI remoto é efêmero; não acessa seu Mac.
 
 ### Issues de runtime (opcional)
 Por padrão o SRE registra JSON nos logs locais; não envia nada a terceiros.
@@ -81,7 +82,7 @@ Para publicação direta de incidentes, provisionar um token fine-grained com **
 
 ## 3. Adaptadores
 
-Detecção automática de manifestos em até seis níveis: Node npm/pnpm/yarn, Python unittest, Maven, Gradle/Android, Go, .NET, Flutter e Swift. React Native e frontend recebem agente próprio. No GitHub Ubuntu, Java 17, Node 22 e Python 3.12 são configurados; ajuste as versões dos workflows ao projeto. Flutter é provisionado se detectado. Go/.NET/Swift dependem do runner; configure setup apropriado se necessário. Para iOS, defina variável `AGENTIC_RUNNER=macos-latest` e forneça um projeto explícito como:
+Detecção automática de manifestos em até seis níveis: Node npm/pnpm/yarn, Python unittest, Maven, Gradle/Android, Go, .NET, Flutter e Swift. React Native e frontend recebem agente próprio. Python é configurado sempre; Node, Java, Go, .NET e Flutter são provisionados somente quando detectados. Versões podem ser ajustadas por AGENTIC_PYTHON_VERSION, AGENTIC_NODE_VERSION, AGENTIC_JAVA_VERSION, AGENTIC_GO_VERSION e AGENTIC_DOTNET_VERSION. Swift/Xcode seleciona macOS automaticamente. Para iOS, também é possível definir a variável `AGENTIC_RUNNER=macos-latest` e forneça um projeto explícito como:
 
 ```json
 {
@@ -107,7 +108,7 @@ Detecção automática de manifestos em até seis níveis: Node npm/pnpm/yarn, P
 }
 ```
 
-Os exemplos são para adaptar; substitua nomes de scheme, simulador e diretórios. Para containers, declare `containers: [{"name":"api","context":"backend","dockerfile":"backend/Dockerfile"}]`. O scanner constrói a imagem e lê seu tar exportado, sem montar Docker socket no scanner. Em runner macOS sem Docker não declare imagens para build; use job Linux separado. É possível configurar outros tipos de aplicação com argv explícito. O motor nunca usa shell para executar comandos gerados pelo modelo.
+Os exemplos são para adaptar; substitua nomes de scheme, simulador e diretórios. Para containers, declare `containers: [{"name":"api","context":"backend","dockerfile":"backend/Dockerfile"}]`. O scanner constrói a imagem e lê seu tar exportado, sem montar Docker socket no scanner. O scan de imagens roda em Ubuntu na pipeline, mesmo que a aplicação use runner macOS. É possível configurar outros tipos de aplicação com argv explícito. O motor nunca usa shell para executar comandos gerados pelo modelo.
 
 ## 4. Segurança, observabilidade e produção
 - Trivy scan de filesystem, dependências, secrets e configuração; SBOM CycloneDX; imagens declaradas. A auditoria usa `docker build --pull` para evitar testar apenas uma base obsoleta em cache.
