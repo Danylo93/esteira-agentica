@@ -1,6 +1,6 @@
 """Propose and apply strictly bounded edits; no execution from model output."""
 from __future__ import annotations
-import hashlib, json, os
+import hashlib, json, os, re
 from pathlib import Path
 from .agents import Model, specialist_reports
 from .core import config, inventory, safe_path, redact
@@ -25,6 +25,54 @@ def edit(root,path,new,cfg,deterministic=False):
     old=p.read_bytes() if p.is_file() else b""
     if not deterministic and redact(new)!=new: raise ValueError("possible secret detected")
     return {"path":path,"old_sha256":sha(old),"exists":p.exists(),"content":new,"kind":"deterministic" if deterministic else "model"}
+
+BASE_REFERENCE=re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,199}")
+def container_dockerfile(root,container):
+    path=container["dockerfile"]
+    p=safe_path(root,path); parts=Path(path).parts
+    if not p.is_file() or any(x in DENIED_PARTS or x.startswith(".") for x in parts) or any(root.joinpath(*parts[:i]).is_symlink() for i in range(1,len(parts)+1)):
+        return None
+    if p.name!="Dockerfile" and not p.name.endswith(".Dockerfile"): return None
+    return p
+
+def base_edit(root,container):
+    """Only authorized, exact FROM substitutions; no arbitrary Dockerfile writes."""
+    path=container["dockerfile"]; p=container_dockerfile(root,container)
+    if p is None: return None
+    old=p.read_text()
+    for rule in container.get("base_image_replacements",[]):
+        source,target=rule.get("from"),rule.get("to")
+        if not isinstance(source,str) or not isinstance(target,str) or source==target or not BASE_REFERENCE.fullmatch(source) or not BASE_REFERENCE.fullmatch(target): continue
+        pattern=r"(?m)^(FROM[ \t]+)"+re.escape(source)+r"(?=[ \t\r]*$|[ \t]+(?:AS|as)[ \t]+[\w.-]+[ \t\r]*$)"
+        new,count=re.subn(pattern,lambda m:m.group(1)+target,old,flags=0)
+        if count==1:
+            return {"path":path,"old_sha256":sha(p.read_bytes()),"exists":True,"content":new,"kind":"base-image","image":container["name"]}
+    return None
+
+def alpine_upgrade_edit(root,container):
+    """Only insert a constant package update instruction for an explicitly authorized Alpine base."""
+    base=container.get("alpine_upgrade_base")
+    if not isinstance(base,str) or not BASE_REFERENCE.fullmatch(base) or "alpine" not in base.lower(): return None
+    p=container_dockerfile(root,container)
+    if p is None: return None
+    old=p.read_text()
+    command="RUN apk upgrade --no-cache"
+    if any(line.strip()==command for line in old.splitlines()): return None
+    pattern=r"(?m)^(FROM[ \t]+"+re.escape(base)+r"[ \t]*)(?:\r?\n|$)"
+    new,count=re.subn(pattern,lambda m:m.group(1)+"\n"+command+"\n",old)
+    if count!=1: return None
+    return {"path":container["dockerfile"],"old_sha256":sha(p.read_bytes()),"exists":True,"content":new,"kind":"alpine-upgrade","image":container["name"]}
+
+def base_plans(root,findings):
+    edits=[]
+    for container in config(root).get("containers",[]):
+        # Image vulnerabilities from the OS package scanner only; candidates are explicitly declared.
+        matching=[f for f in findings if f.get("image")==container["name"] and f.get("target_class")=="os-pkgs" and f.get("status")=="fail" and f.get("check","").startswith("vulnerability:")]
+        if not matching: continue
+        candidate=alpine_upgrade_edit(root,container) if any(f.get("fixed_version") for f in matching) else None
+        if not candidate: candidate=base_edit(root,container)
+        if candidate: edits.append(candidate)
+    return edits
 
 def context_files(root,report,policy):
     files=[]; projects={f["project"] for f in report["findings"] if f["status"]=="fail"}
@@ -52,6 +100,10 @@ def plan(root:Path, report:dict)->dict:
     if any(f["check"]=="readme" for f in findings):
         content="# Aplicação\n\n## Estrutura\n\nConsulte [o inventário de aplicações](docs/agentic-inventory.md).\n\n## Verificações\n\nExecute `python3 -m agentic audit --security`.\n"
         edits.append(edit(root,"README.md",content,policy,True)); reasons.append("Adiciona README mínimo com comandos reais.")
+    # Try only base replacements declared by the repository operator. A successful full rescan is mandatory.
+    for candidate in base_plans(root,findings):
+        if len(edits)<int(policy.get("max_files",5)) and candidate["path"] not in {e["path"] for e in edits}:
+            edits.append(candidate); reasons.append("Testa atualização de pacotes ou imagem-base pré-autorizada com base em CVEs de pacotes do sistema.")
     # No model-generated changes unless explicitly enabled in both repo policy and environment.
     model_status="disabled"
     if model.enabled and policy.get("allow_ai_edits") and any(f["category"] not in ("docs","discovery") for f in findings):
@@ -78,7 +130,11 @@ def apply(root:Path,obj:dict)->list[str]:
         path=e["path"]; deterministic=e.get("kind")=="deterministic"
         if path in seen: raise ValueError("duplicate path")
         seen.add(path)
-        validated=edit(root,path,e["content"],cfg,deterministic)
+        if e.get("kind") in ("base-image","alpine-upgrade"):
+            matches=[c for c in config(root).get("containers",[]) if c.get("name")==e.get("image") and c.get("dockerfile")==path]
+            validated=(alpine_upgrade_edit(root,matches[0]) if e.get("kind")=="alpine-upgrade" else base_edit(root,matches[0])) if len(matches)==1 else None
+            if not validated or validated["content"]!=e["content"]: raise ValueError("invalid or unauthorized base image edit")
+        else: validated=edit(root,path,e["content"],cfg,deterministic)
         if validated["old_sha256"]!=e["old_sha256"] or validated["exists"]!=e["exists"]: raise ValueError(f"stale file: {path}")
         changes.append((safe_path(root,path),e["content"]))
     # Validate every edit before writing any.

@@ -1,4 +1,5 @@
-FROM python:3.12-slim
+FROM python:3.12-alpine
+RUN apk upgrade --no-cache
 WORKDIR /app
 COPY --chown=10001:10001 agentic/ agentic/
 USER 10001:10001
