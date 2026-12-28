@@ -1,4 +1,4 @@
-FROM python:3.12-alpine
+FROM python:3.15-alpine
 RUN apk upgrade --no-cache
 WORKDIR /app
 COPY --chown=10001:10001 server.py .
